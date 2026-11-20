@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { LocalBackend } from "@server/lib/agent/execution/local-backend";
-import { genUiParameters } from "@server/lib/agent/tools/gen-ui";
+import { genUiParameters, genUiTool } from "@server/lib/agent/tools/gen-ui";
 import type { ToolContext } from "@server/lib/agent/types";
 import { readGenUiKitNotice } from "@shared/gen-ui-kit";
 import type { WorkspaceContext } from "@shared/workspace-context";
@@ -111,24 +111,64 @@ describe("GenUI tool schema", () => {
 			{ action: "kit_build", skip_build: true },
 			{ action: "create", prefix: "demo" },
 			{ action: "show", path: "x" },
+			{ action: "kit_status", source: "<a/>" },
+			{ action: "kit_build", prefix: "x" },
+			{ action: "create", prefix: "demo", source: "<a/>" },
+			{ action: "show", path: "x", title: "t" },
 		];
 		for (const input of ok) expect(genUiParameters.safeParse(input).success).toBe(true);
 		const bad = [
 			{ action: "render" },
 			{ action: "render", source: "<a/>", path: "x" },
 			{ action: "render", source: "<a/>", size: "xl" },
-			{ action: "kit_status", source: "<a/>" },
-			{ action: "kit_build", prefix: "x" },
-			{ action: "create", prefix: "demo", source: "<a/>" },
-			{ action: "show", path: "x", title: "t" },
 			{ action: "render", source: "x".repeat(12_001) },
 			{ action: "build" },
 		];
 		for (const input of bad) expect(genUiParameters.safeParse(input).success).toBe(false);
 	});
 
+	test("weak-model filler fields normalize away instead of rejecting the call", () => {
+		const filled = {
+			action: "render",
+			height: 0,
+			path: "",
+			prefix: "",
+			size: "lg",
+			skip_build: false,
+			source: "<Stack><Text>问题列表</Text></Stack>",
+			theme: "light",
+			title: "布局示意",
+			toolCallId: "",
+			toolUseId: "",
+			wait: false,
+			width: 960,
+		};
+		const parsed = genUiParameters.safeParse(filled);
+		expect(parsed.success).toBe(true);
+		if (parsed.success)
+			expect(parsed.data).toEqual({
+				action: "render",
+				source: filled.source,
+				title: "布局示意",
+				size: "lg",
+				wait: false,
+			});
+		for (const conflict of [
+			{ action: "render", path: "" },
+			{ action: "render", source: "" },
+			{ action: "show", path: "" },
+			{ action: "create", prefix: "" },
+			{ action: "inspect", toolUseId: "", toolCallId: "" },
+			{ action: "create", prefix: "demo", config: {} },
+		])
+			expect(genUiParameters.safeParse(conflict).success).toBe(false);
+		const rejected = genUiParameters.safeParse({ action: "show", path: "" });
+		if (!rejected.success)
+			expect(genUiTool.formatValidationError?.(rejected.error)).toContain("path:");
+	});
+
 	test("source is declared last so the fields that size the card stream first", () => {
-		const keys = Object.keys(genUiParameters.shape);
+		const keys = Object.keys(genUiParameters.out.shape);
 		expect(keys.at(-1)).toBe("source");
 		expect(keys.indexOf("size")).toBeLessThan(keys.indexOf("source"));
 		expect(keys.indexOf("title")).toBeLessThan(keys.indexOf("source"));

@@ -20,7 +20,7 @@ const INPUT = {
 
 describe("GenUI arguments stream as they are written", () => {
 	test("the streamed fields are real parameters, and source is the last one declared", () => {
-		const declared = Object.keys(genUiParameters.shape);
+		const declared = Object.keys(genUiParameters.out.shape);
 		for (const field of [...GEN_UI_STREAM_FIELDS.short, ...GEN_UI_STREAM_FIELDS.large])
 			expect(declared).toContain(field);
 		expect(declared.at(-1)).toBe(GEN_UI_STREAM_FIELDS.large[0] as string);

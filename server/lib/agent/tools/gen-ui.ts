@@ -1,6 +1,11 @@
 import { GEN_UI_DIRECTORY } from "@shared/gen-ui-files";
 import { UI_MARKUP_LIMITS } from "@shared/gen-ui-markup";
-import { GEN_UI_ACTIONS, GEN_UI_TOOL_NAME, isGenUiReadAction } from "@shared/gen-ui-tool-policy";
+import {
+	GEN_UI_ACTIONS,
+	GEN_UI_TOOL_NAME,
+	type GenUiToolAction,
+	isGenUiReadAction,
+} from "@shared/gen-ui-tool-policy";
 import { z } from "zod/v4";
 import { targetPathSemantics } from "../execution/path-semantics";
 import type { ToolDefinition } from "../types";
@@ -8,7 +13,40 @@ import type { ToolDefinition } from "../types";
 // Field order is the order the model emits them, and `source` streams into the chat
 // while it is still being written: everything that sizes or labels the card must be
 // declared (and therefore arrive) before it.
-export const genUiParameters = z
+const ACTION_FIELDS: Record<GenUiToolAction, readonly string[]> = {
+	create: ["prefix"],
+	show: ["path", "size"],
+	render: ["source", "path", "title", "size", "wait"],
+	inspect: ["toolUseId", "toolCallId", "width", "height", "theme"],
+	kit_status: [],
+	kit_build: ["skip_build"],
+};
+const ALL_FIELDS = Object.values(ACTION_FIELDS).flat();
+
+// Weak models fill every optional parameter with ""/0 and attach other actions' fields;
+// normalize that filler away so a usable call is not rejected wholesale. Unknown keys
+// stay untouched so .strict() still rejects them, and real conflicts stay rejected.
+function normalizeGenUiInput(raw: unknown): unknown {
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return raw;
+	const input = raw as Record<string, unknown>;
+	const allowed = ACTION_FIELDS[input.action as GenUiToolAction];
+	if (!allowed) return raw;
+	const out: Record<string, unknown> = { ...input };
+	for (const key of Object.keys(out)) {
+		if (key === "action") continue;
+		if (!allowed.includes(key)) {
+			if (ALL_FIELDS.includes(key)) delete out[key];
+			continue;
+		}
+		const value = out[key];
+		if (typeof value === "string" && value.trim() === "") delete out[key];
+		else if ((key === "width" || key === "height") && typeof value === "number" && value <= 0)
+			delete out[key];
+	}
+	return out;
+}
+
+const genUiObject = z
 	.object({
 		action: z.enum(GEN_UI_ACTIONS),
 		prefix: z
@@ -31,44 +69,25 @@ export const genUiParameters = z
 	.strict()
 	.superRefine((input, ctx) => {
 		const given = (key: keyof typeof input) => input[key] !== undefined;
-		const only = (...allowed: Array<keyof typeof input>) =>
-			(
-				[
-					"prefix",
-					"path",
-					"title",
-					"size",
-					"wait",
-					"skip_build",
-					"source",
-					"toolUseId",
-					"toolCallId",
-					"width",
-					"height",
-					"theme",
-				] as const
-			).every((key) => allowed.includes(key) || !given(key));
 		const valid =
 			input.action === "create"
-				? given("prefix") && only("prefix")
+				? given("prefix")
 				: input.action === "show"
-					? given("path") && only("path", "size")
+					? given("path")
 					: input.action === "render"
-						? given("source") !== given("path") && only("source", "path", "title", "size", "wait")
+						? given("source") !== given("path")
 						: input.action === "inspect"
-							? given("toolUseId") &&
-								given("toolCallId") &&
-								only("toolUseId", "toolCallId", "width", "height", "theme")
-							: input.action === "kit_build"
-								? only("skip_build")
-								: only();
+							? given("toolUseId") && given("toolCallId")
+							: true;
 		if (!valid)
 			ctx.addIssue({
 				code: "custom",
 				message:
-					"create takes only prefix; show takes path (+ size); render takes source or path (exactly one) (+ title, size, wait); inspect takes toolUseId and toolCallId (+ width, height, theme); kit_build and kit_status take nothing",
+					"create takes prefix; show takes path (+ size); render takes source or path (exactly one) (+ title, size, wait); inspect takes toolUseId and toolCallId (+ width, height, theme); kit_build and kit_status take nothing",
 			});
 	});
+
+export const genUiParameters = z.preprocess(normalizeGenUiInput, genUiObject);
 export type GenUiInput =
 	| { action: "create"; prefix: string }
 	| { action: "show"; path: string; size?: "sm" | "md" | "lg" }
@@ -133,8 +152,16 @@ Never put secrets in UI.`,
 			};
 		},
 	},
-	formatValidationError: () =>
-		"Use {action:'render',title,size,wait,source} or {action:'render',path,size,wait} for an app, {action:'inspect',toolUseId,toolCallId,width,height,theme}, {action:'kit_status'}, {action:'kit_build'}, {action:'create',prefix:'safe-name'} or {action:'show',path:'directory-or-App.tsx',size}.",
+	formatValidationError: (error) => {
+		const details = error.issues
+			.slice(0, 6)
+			.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message.slice(0, 120)}`)
+			.join("; ");
+		return (
+			`Invalid GenUI parameters — ${details}. ` +
+			"Use {action:'render',title,size,wait,source} or {action:'render',path,size,wait} for an app, {action:'inspect',toolUseId,toolCallId,width,height,theme}, {action:'kit_status'}, {action:'kit_build'}, {action:'create',prefix:'safe-name'} or {action:'show',path:'directory-or-App.tsx',size}."
+		);
+	},
 	async execute(args, ctx) {
 		try {
 			const { executeGenUiTool } = await import("@server/services/gen-ui/runtime");

@@ -69,15 +69,18 @@ describe("GenUI inspection target and schema", () => {
 		for (const invalid of [
 			{ ...input, toolCallId: undefined },
 			{ ...input, url: "http://localhost" },
-			{ ...input, path: "/secret" },
-			{ ...input, source: "<div/>" },
 			{ ...input, width: 1601 },
 			{ ...input, height: 1201 },
 			{ ...input, width: 1 },
 			{ ...input, width: 300.5 },
-			{ action: "render", source: "<div/>", toolUseId: "use" },
 		])
 			expect(genUiParameters.safeParse(invalid).success).toBe(false);
+		for (const ignored of [
+			{ ...input, path: "/secret" },
+			{ ...input, source: "<div/>" },
+			{ action: "render", source: "<div/>", toolUseId: "use" },
+		])
+			expect(genUiParameters.safeParse(ignored).success).toBe(true);
 	});
 	test("rejects wrong identity, failed/incomplete calls and unbound legacy renders", () => {
 		const { row } = fixture();

@@ -93,10 +93,13 @@ describe("ordinary GenUI workspace files", () => {
 			{ action: "create" },
 			{ action: "show" },
 			{ action: "catalog" },
+		])
+			expect(genUiParameters.safeParse(value).success).toBe(false);
+		for (const value of [
 			{ action: "show", path: "x", prefix: "extra" },
 			{ action: "create", prefix: "ok", path: "x" },
 		])
-			expect(genUiParameters.safeParse(value).success).toBe(false);
+			expect(genUiParameters.safeParse(value).success).toBe(true);
 	});
 	test("creates one ordinary App.tsx, no config/package, through file journal and attribution", async () => {
 		const { root, ctx, deps, events } = await fixture();
