@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, mock, spyOn, test } from "bun:test";
+import { resolvePath } from "../../../platform-path";
 import { settings } from "../../../settings";
 import { delegationRegistration } from "../../../validators/runtime-registration";
 import type { ToolContext, ToolUpdateExecutionLease } from "../../types";
@@ -474,5 +475,78 @@ describe("Agent archive / unarchive commands", () => {
 		expect(hardInterrupts).toEqual([]);
 		expect(statusUpdates).toEqual([]);
 		expect(runCalls.filter((c) => c.parentNarratorId === "parent")).toHaveLength(0);
+	});
+});
+
+describe("Agent isolation worktree filler normalization", () => {
+	const makeCtx = (): ToolContext => ({
+		narratorId: "parent-narrator",
+		cwd: "/work",
+		signal: new AbortController().signal,
+		locale: "en",
+		currentToolUseId: "agent-isolation-use",
+		toolCallBinding: { toolCallId: "agent-isolation-row", attempt: 1 },
+		updateExecutionLease: {
+			kind: "resumable",
+			setNarratorId: mock(() => {}),
+			transfer: mock(() => true),
+			release: mock(() => {}),
+		},
+		requestPermission: async () => ({ behavior: "allow" }),
+	});
+	const filled = {
+		prompt: "research the plan",
+		description: "research",
+		subagent_type: "search",
+		isolation: "worktree",
+		task: "",
+		archive: "",
+		unarchive: "",
+		timeout: 0,
+		run_in_background: true,
+	};
+
+	test("non-coordinator session runs in the working directory with a note", async () => {
+		const result = await agentTool.execute({ ...filled, workdir: "/work" }, makeCtx());
+		expect(result.isError).toBeFalsy();
+		expect(result.output).toContain("not a team coordinator");
+		expect(runCalls.at(-1)).toMatchObject({ cwd: resolvePath("/work", "/work"), subagentType: "search" });
+		const elsewhere = await agentTool.execute({ ...filled, workdir: "/elsewhere" }, makeCtx());
+		expect(elsewhere.isError).toBeFalsy();
+		expect(runCalls.at(-1)).toMatchObject({ cwd: resolvePath("/work", "/elsewhere") });
+	});
+
+	test("coordinator treats a copied parent cwd as omitted but rejects a real conflict", async () => {
+		const realTeams = await import("@server/services/teams/team-membership");
+		const realItems = await import("@server/services/teams/work-items");
+		const realRuntime = await import("@server/services/narrator-worktree-runtime");
+		mock.module("@server/services/teams/team-membership", () => ({
+			...realTeams,
+			coordinatedTeamId: () => "team-1",
+		}));
+		mock.module("@server/services/teams/work-items", () => ({
+			...realItems,
+			createWorkItem: async () => ({ id: "item-1", branchName: "item-1-branch" }),
+			worktreePathOf: () => "/worktrees/item-1",
+			attachWorker: mock(() => {}),
+			settleFailedStart: async () => "kept",
+		}));
+		mock.module("@server/services/narrator-worktree-runtime", () => ({
+			...realRuntime,
+			narratorWorktreePrincipalForTool: async () => ({ kind: "agent", id: "parent-narrator" }),
+		}));
+		try {
+			const result = await agentTool.execute({ ...filled, workdir: "/work" }, makeCtx());
+			expect(result.isError).toBeFalsy();
+			expect(result.output).toContain("Team work item item-1");
+			expect(runCalls.at(-1)).toMatchObject({ cwd: "/worktrees/item-1" });
+			const conflict = await agentTool.execute({ ...filled, workdir: "/elsewhere" }, makeCtx());
+			expect(conflict.isError).toBe(true);
+			expect(conflict.output).toContain("omit workdir");
+		} finally {
+			mock.module("@server/services/teams/team-membership", () => realTeams);
+			mock.module("@server/services/teams/work-items", () => realItems);
+			mock.module("@server/services/narrator-worktree-runtime", () => realRuntime);
+		}
 	});
 });

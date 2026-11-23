@@ -1,7 +1,7 @@
 import { REASONING_EFFORT_VALUES, type ReasoningEffort } from "@shared/reasoning-effort";
 import { isSubagentReasoningEffort, SUBAGENT_POOL_TYPES } from "@shared/subagent-model-policy";
 import { z } from "zod/v4";
-import { resolvePath } from "../../platform-path";
+import { normalizePathForComparison, resolvePath } from "../../platform-path";
 import { expandAllowedPoolForDisplay, getSubagentVisibleModels, settings } from "../../settings";
 import type { AgentConfig, ToolDefinition, ToolResult } from "../types";
 import { looseNumber, normalizeNumber } from "./number-param";
@@ -525,53 +525,59 @@ export const agentTool: ToolDefinition = {
 		// an item's own worktree delegates into it. Either way the subagent becomes its worker.
 		let workItem: { teamId: string; id: string; branch: string | null; created: boolean } | null =
 			null;
+		let isolationNote = "";
 		if (raw.isolation !== undefined || workdir) {
 			const { coordinatedTeamId } = await import("@server/services/teams/team-membership");
 			const teamId = coordinatedTeamId(ctx.narratorId);
 			if (raw.isolation !== undefined) {
 				if (raw.isolation !== "worktree")
 					return { output: 'Agent error: isolation only accepts "worktree".', isError: true };
-				if (workdir)
-					return {
-						output: 'Agent error: isolation "worktree" creates its own directory; omit workdir.',
-						isError: true,
-					};
-				if (!teamId)
-					return {
-						output:
-							'Agent error: isolation "worktree" is for team coordinators; use CreateWorktree and workdir instead.',
-						isError: true,
-					};
-				const title = (raw.title || description || "").trim();
-				if (!title)
-					return {
-						output: 'Agent error: isolation "worktree" needs a title (or description).',
-						isError: true,
-					};
-				try {
-					const items = await import("@server/services/teams/work-items");
-					const { narratorWorktreePrincipalForTool } = await import(
-						"@server/services/narrator-worktree-runtime"
-					);
-					const { TEAM_ISOLATED_WORK_KIND } = await import("@shared/project-teams");
-					const item = await items.createWorkItem({
-						coordinatorId: ctx.narratorId,
-						title,
-						kind: TEAM_ISOLATED_WORK_KIND,
-						actor: { kind: "agent", id: ctx.narratorId },
-						principal: await narratorWorktreePrincipalForTool(ctx),
-						signal: ctx.signal,
-					});
-					const path = items.worktreePathOf(item);
-					if (!path) throw new Error("the work item's worktree is not recorded");
-					resolvedWorkdir = path;
-					description ||= title;
-					workItem = { teamId, id: item.id, branch: item.branchName, created: true };
-				} catch (err) {
-					return {
-						output: `Agent error: the work item could not be created: ${err instanceof Error ? err.message : String(err)}`,
-						isError: true,
-					};
+				if (!teamId) {
+					// Weak models pick "worktree" outside team sessions, where the option can
+					// never apply; run in the working directory and say so instead of failing.
+					isolationNote =
+						'\n\nNote: isolation "worktree" ignored — this session is not a team coordinator; the agent runs in its working directory.';
+				} else {
+					// A workdir equal to the parent cwd is filler for "here", not a conflict.
+					const workdirElsewhere =
+						workdir !== undefined &&
+						normalizePathForComparison(resolvedWorkdir) !== normalizePathForComparison(ctx.cwd);
+					if (workdirElsewhere)
+						return {
+							output: 'Agent error: isolation "worktree" creates its own directory; omit workdir.',
+							isError: true,
+						};
+					const title = (raw.title || description || "").trim();
+					if (!title)
+						return {
+							output: 'Agent error: isolation "worktree" needs a title (or description).',
+							isError: true,
+						};
+					try {
+						const items = await import("@server/services/teams/work-items");
+						const { narratorWorktreePrincipalForTool } = await import(
+							"@server/services/narrator-worktree-runtime"
+						);
+						const { TEAM_ISOLATED_WORK_KIND } = await import("@shared/project-teams");
+						const item = await items.createWorkItem({
+							coordinatorId: ctx.narratorId,
+							title,
+							kind: TEAM_ISOLATED_WORK_KIND,
+							actor: { kind: "agent", id: ctx.narratorId },
+							principal: await narratorWorktreePrincipalForTool(ctx),
+							signal: ctx.signal,
+						});
+						const path = items.worktreePathOf(item);
+						if (!path) throw new Error("the work item's worktree is not recorded");
+						resolvedWorkdir = path;
+						description ||= title;
+						workItem = { teamId, id: item.id, branch: item.branchName, created: true };
+					} catch (err) {
+						return {
+							output: `Agent error: the work item could not be created: ${err instanceof Error ? err.message : String(err)}`,
+							isError: true,
+						};
+					}
 				}
 			} else if (teamId) {
 				const { workItemAtWorktree } = await import("@server/services/teams/work-items");
@@ -637,7 +643,7 @@ export const agentTool: ToolDefinition = {
 			// The runner already writes the alias into the `<subagent_id>` /
 			// `<background_task_id>` tag and registers it, so no string surgery is
 			// needed here. Conflicts are reported by the runner too.
-			if (!delegation) return { output: result + workItemNote };
+			if (!delegation) return { output: result + workItemNote + isolationNote };
 			const { OUTLINE_DELEGATION_METADATA_KEY, outlineDelegationMetadata } = await import(
 				"@shared/outline-report-note"
 			);

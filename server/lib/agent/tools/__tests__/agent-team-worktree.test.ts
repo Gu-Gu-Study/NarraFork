@@ -2,7 +2,7 @@
  * `Agent({ isolation: "worktree", title })` for a team coordinator (P3): it creates a work item
  * (branch + worktree), starts the subagent there as a `worker`, and records it as the item's
  * worker before its run starts. A workdir that is a queued item's worktree attaches the new
- * subagent to it. Other sessions cannot use isolation; an Agent call that fails after the item
+ * subagent to it. Other sessions run without isolation, with a note; an Agent call that fails after the item
  * was made leaves no untouched worktree behind.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
@@ -235,19 +235,22 @@ describe("Agent with a team work item", () => {
 		expect(only()).toMatchObject({ state: "in_progress", workerNarratorId: "p3a-worker-1" });
 	});
 
-	test("refused for other sessions and with a workdir; a failed start leaves nothing behind", async () => {
+	test("other sessions run without isolation; a foreign workdir is refused; a failed start leaves nothing behind", async () => {
 		const other = await agentTool.execute(
 			{ isolation: "worktree", title: "x", prompt: "p" },
 			ctx("p3a-other"),
 		);
-		expect(other.isError).toBe(true);
-		expect(other.output).toContain("team coordinators");
+		expect(other.isError).toBeFalsy();
+		expect(other.output).toContain("not a team coordinator");
+		expect(runCalls).toHaveLength(1);
+		expect(runCalls[0]).toMatchObject({ cwd: source });
 		const both = await agentTool.execute(
-			{ isolation: "worktree", title: "x", prompt: "p", workdir: source },
+			{ isolation: "worktree", title: "x", prompt: "p", workdir: join(temporary, "elsewhere") },
 			ctx(),
 		);
 		expect(both.isError).toBe(true);
-		expect(runCalls).toHaveLength(0);
+		expect(both.output).toContain("omit workdir");
+		expect(runCalls).toHaveLength(1);
 		expect(db.select().from(teamWorkItems).all()).toHaveLength(0);
 
 		failRun = true;
