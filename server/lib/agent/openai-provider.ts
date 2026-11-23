@@ -14,7 +14,7 @@ import { getToolMessage, type Locale } from "../prompt-i18n";
 import { isNativeSearchChannelFirstEnabled } from "../search/native";
 import type { OpenAIProviderConfig } from "../settings";
 import { getReasoningEffortBlocklist, parseModelId, settings } from "../settings";
-import { readWithTimeout } from "../stream-timeout";
+import { noteToolArgumentDelta, readWithTimeout } from "../stream-timeout";
 import { extractOpenAIUsage } from "../usage-tracking";
 import { getHttpCodexUserAgent, getHttpUserAgent, resolveClientFingerprint } from "../user-agent";
 import { applyCodexStableRequestFields, createCodexRequestIdentity } from "./codex-request";
@@ -2369,6 +2369,8 @@ export interface ResponsesToolAccum {
 	args?: string;
 	inputStream?: ToolInputStream;
 	emitted: boolean;
+	argFirstAt?: number;
+	argProgressAt?: number;
 }
 
 /** Accumulator for a Responses API reasoning item, keyed by output_index. */
@@ -3167,6 +3169,7 @@ export function parseResponsesAPIEvent(
 		const acc = idx != null ? toolAccum.get(idx) : undefined;
 		if (acc && !acc.emitted) {
 			toolInputStreamFor(acc).feed(chunk.delta);
+			noteToolArgumentDelta(acc, chunk.delta, Date.now(), acc.name);
 			results.push({
 				toolUseChunk: {
 					toolUseId: acc.callId,
@@ -3324,6 +3327,8 @@ interface ToolAccumEntry {
 	args?: string;
 	inputStream?: ToolInputStream;
 	emitted: boolean;
+	argFirstAt?: number;
+	argProgressAt?: number;
 }
 
 async function* parseSSEStream(
@@ -3528,6 +3533,7 @@ function parseSSELine(
 		const acc = findActiveResponsesAcc(toolAccum);
 		if (acc && !acc.emitted) {
 			toolInputStreamFor(acc).feed(chunk.delta);
+			noteToolArgumentDelta(acc, chunk.delta, Date.now(), acc.name);
 			const results: ParsedStreamEvent[] = [
 				{
 					toolUseChunk: {
@@ -3648,6 +3654,7 @@ function parseSSELine(
 			if (acc && !acc.emitted) {
 				if (tc.function?.arguments) {
 					toolInputStreamFor(acc).feed(tc.function.arguments);
+					noteToolArgumentDelta(acc, tc.function.arguments, Date.now(), acc.name);
 					// Emit argument delta (include name for consumer convenience)
 					results.push({
 						toolUseChunk: {

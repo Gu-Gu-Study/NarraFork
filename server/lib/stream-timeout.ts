@@ -6,8 +6,11 @@
  * Existing host importers keep using this path unchanged.
  */
 export {
+	noteToolArgumentDelta,
 	readWithTimeout,
 	StreamByteBudget,
 	StreamSizeLimitError,
 	StreamStaleError,
+	ToolArgumentRunawayError,
 } from "@shared/stream-timeout";
+export type { ToolArgumentProgress } from "@shared/stream-timeout";

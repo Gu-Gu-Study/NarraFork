@@ -9,7 +9,7 @@ import {
 	TRANSIENT_TLS_HANDSHAKE_CODE,
 } from "../net/tls-transport-error";
 import { settings } from "../settings";
-import { StreamStaleError } from "../stream-timeout";
+import { StreamStaleError, ToolArgumentRunawayError } from "../stream-timeout";
 import { diagnosticsFromError } from "./error-diagnostics";
 import type { ApiRequestDiagnostics } from "./types";
 
@@ -958,6 +958,8 @@ export function isRetryableError(
 	if (needsTokenDanceRecovery(err) || extractPolicyViolationCode(err)) return false;
 	// Stream stale timeout is always retryable
 	if (err instanceof StreamStaleError) return true;
+	// Arguments that keep streaming without progress are a degenerate generation, not a rejection.
+	if (err instanceof ToolArgumentRunawayError) return true;
 	if (err instanceof ProviderInvalidStateError) return err.retryable;
 	if (!err || typeof err !== "object") {
 		const message = extractErrorMessage(err).toLowerCase();
