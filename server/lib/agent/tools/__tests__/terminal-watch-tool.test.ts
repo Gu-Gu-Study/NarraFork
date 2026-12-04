@@ -192,15 +192,15 @@ describe("Terminal tool watches", () => {
 	test("Watch exposes start_at while Terminal keeps only write notify_on", () => {
 		const terminalShape = (terminalTool.parameters as unknown as { shape: Record<string, unknown> })
 			.shape;
-		const watchShape = (watchTool.parameters as unknown as { shape: Record<string, unknown> })
-			.shape;
 		expect(terminalShape.wait_for).toBeUndefined();
 		expect(terminalShape.notify_on).toBeDefined();
 		expect(terminalShape.start_at).toBeUndefined();
 		expect(
 			terminalTool.parameters.safeParse({ action: "watch", terminal_id: TERMINAL }).success,
 		).toBe(false);
-		expect(watchShape.start_at).toBeDefined();
+		expect(
+			watchTool.parameters.parse({ type: "terminal", id: TERMINAL, start_at: "now" }),
+		).toHaveProperty("start_at", "now");
 		for (const start_at of ["last_observation", "now"]) {
 			expect(
 				watchTool.parameters.safeParse({
@@ -833,10 +833,10 @@ describe("Terminal tool watches", () => {
 		expect(await watchRows()).toEqual([]);
 	});
 
-	test("Watch rejects an empty pattern without registering an observation", async () => {
+	test("Watch treats an empty pattern as omitted", async () => {
 		const result = await runWatch({ pattern: "" });
-		expect(result.isError).toBe(true);
-		expect(await watchRows()).toEqual([]);
+		expect(result.isError).toBeFalsy();
+		expect((await watchRows())[0]?.status).toBe("running");
 	});
 
 	test("Watch without a pattern observes terminal exit", async () => {

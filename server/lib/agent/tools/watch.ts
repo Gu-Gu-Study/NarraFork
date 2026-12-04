@@ -10,7 +10,7 @@ import type { ToolDefinition, ToolResult } from "../types";
 import { looseNumber, normalizeNumber } from "./number-param";
 import { watchTerminal } from "./terminal";
 
-const parameters = z.object({
+const watchParametersObject = z.object({
 	type: z.enum(["terminal", "bash", "agent"]).describe("The kind of target to observe."),
 	id: z
 		.string()
@@ -36,6 +36,16 @@ const parameters = z.object({
 		),
 });
 
+function normalizeWatchInput(raw: unknown): unknown {
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return raw;
+	const input = { ...(raw as Record<string, unknown>) };
+	if (input.type !== "terminal") delete input.start_at;
+	if (input.type === "agent" || input.pattern === "") delete input.pattern;
+	return input;
+}
+
+const parameters = z.preprocess(normalizeWatchInput, watchParametersObject);
+
 export const watchTool: ToolDefinition = {
 	name: "Watch",
 	description:
@@ -60,15 +70,6 @@ export const watchTool: ToolDefinition = {
 				output: `Watch does not permit ${input.type} observations in this session.`,
 				isError: true,
 			};
-		}
-		if (input.type === "agent" && input.pattern !== undefined) {
-			return {
-				output: "Agent watches observe completion or deadline, not output patterns.",
-				isError: true,
-			};
-		}
-		if (input.type !== "terminal" && input.start_at !== undefined) {
-			return { output: "start_at applies only to terminal observations.", isError: true };
 		}
 		const timeout =
 			normalizeNumber(input.timeout, { min: 1000, max: MAX_WATCH_TIMEOUT_MS }) ??
