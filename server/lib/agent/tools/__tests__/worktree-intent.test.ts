@@ -207,7 +207,13 @@ describe("intent-only worktree tools", () => {
 	});
 
 	test("list forwards bounded pagination/search/sort without compatibility fields", async () => {
-		const query = { limit: 30, cursor: "snapshot:20", sort: "name", order: "asc", search: " fix " };
+		const query = {
+			limit: 30,
+			cursor: "123e4567-e89b-42d3-a456-426614174000:20:0123456789abcdef0123456789abcdef",
+			sort: "name",
+			order: "asc",
+			search: " fix ",
+		};
 		const output = await execute("ListWorktrees", { ...query, confirm: true });
 		expect(output.isError).toBeUndefined();
 		expect(listInputs).toEqual([{ ...query, search: "fix", workspaceKey: "workspace" }]);
@@ -223,6 +229,18 @@ describe("intent-only worktree tools", () => {
 			expect((await execute("ListWorktrees", invalid)).isError).toBe(true);
 		}
 		expect(listInputs).toHaveLength(1);
+	});
+
+	test("invented cursors read the first page instead of failing", async () => {
+		for (const cursor of ["invalid", "/", "1"]) {
+			const output = await execute("ListWorktrees", { cursor, confirm: true });
+			expect(output.isError).toBeUndefined();
+		}
+		expect(listInputs.slice(-3)).toEqual([
+			{ workspaceKey: "workspace" },
+			{ workspaceKey: "workspace" },
+			{ workspaceKey: "workspace" },
+		]);
 	});
 
 	test("binds frozen host context and supplies HEAD without exposing platform tokens", async () => {

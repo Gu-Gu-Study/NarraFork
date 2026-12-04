@@ -3,6 +3,7 @@ import { constants, type Stats } from "node:fs";
 import { access, lstat, open, opendir, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, normalize } from "node:path";
 import type { GitWorkspace } from "@shared/git-workspace";
+import { WORKTREE_CURSOR_PATTERN } from "@shared/narrator-worktrees";
 import type {
 	WorktreeDependent,
 	WorktreeListResult,
@@ -1112,7 +1113,7 @@ export class NarratorWorktreeService<Principal> {
 		let id: string | undefined;
 		let offset = 0;
 		if (cursor) {
-			const match = /^([a-f0-9-]{36}):([1-9]\d{0,4}):([a-f0-9]{32})$/.exec(cursor);
+			const match = WORKTREE_CURSOR_PATTERN.exec(cursor);
 			if (!match) error("WORKTREE_CURSOR_INVALID", "Invalid worktree cursor");
 			id = match[1] ?? "";
 			offset = Number(match[2]);

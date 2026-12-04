@@ -13,6 +13,13 @@
  * repository; `pruneSiblings` reports exactly how many before the caller confirms, and
  * a `remove` never touches anything but its own checkout.
  */
+/** List pagination token: `<snapshot uuid>:<offset>:<signature>`. Invented values never match. */
+export const WORKTREE_CURSOR_PATTERN = /^([a-f0-9-]{36}):([1-9]\d{0,4}):([a-f0-9]{32})$/;
+
+export function isWorktreeCursorToken(value: string): boolean {
+	return WORKTREE_CURSOR_PATTERN.test(value);
+}
+
 export interface WorktreeEntry {
 	path: string;
 	head: string | null;

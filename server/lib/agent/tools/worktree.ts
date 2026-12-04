@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type WorktreeCreateResult, worktreeListPreview } from "@shared/narrator-worktrees";
+import { isWorktreeCursorToken, type WorktreeCreateResult, worktreeListPreview } from "@shared/narrator-worktrees";
 import type { WorkspaceContext } from "@shared/workspace-context";
 import { z } from "zod/v4";
 import type { NarratorPrincipal } from "../../../services/narrator-acl";
@@ -297,6 +297,10 @@ export function createAgentWorktreeTools<Principal>(
 					if (name === "ListWorktrees") {
 						enteredService = true;
 						const { confirm: _confirm, ...query } = listParameters.parse(input.data);
+						// Weak models invent cursors ("invalid", "/", "1"); a malformed token can
+						// never match, so read the first page instead of failing the whole call.
+						if (query.cursor !== undefined && !isWorktreeCursorToken(query.cursor))
+							delete query.cursor;
 						const result = await service.list(
 							principal,
 							ctx.narratorId,
