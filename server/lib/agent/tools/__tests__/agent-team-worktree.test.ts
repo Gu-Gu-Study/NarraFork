@@ -15,6 +15,7 @@ import { db, sqlite } from "../../../../db";
 import { narratorWorktreeResources, teamWorkItems } from "../../../../db/schema";
 import { generateId } from "../../../../lib/id";
 import { safeSpawn } from "../../../../lib/spawn";
+import { resolvePath } from "../../../platform-path";
 import type { ToolContext } from "../../types";
 
 const runCalls: Array<Record<string, unknown>> = [];
@@ -235,7 +236,7 @@ describe("Agent with a team work item", () => {
 		expect(only()).toMatchObject({ state: "in_progress", workerNarratorId: "p3a-worker-1" });
 	});
 
-	test("other sessions run without isolation; a foreign workdir is refused; a failed start leaves nothing behind", async () => {
+	test("other sessions run without isolation; a foreign workdir wins; a failed start leaves nothing behind", async () => {
 		const other = await agentTool.execute(
 			{ isolation: "worktree", title: "x", prompt: "p" },
 			ctx("p3a-other"),
@@ -248,9 +249,9 @@ describe("Agent with a team work item", () => {
 			{ isolation: "worktree", title: "x", prompt: "p", workdir: join(temporary, "elsewhere") },
 			ctx(),
 		);
-		expect(both.isError).toBe(true);
-		expect(both.output).toContain("omit workdir");
-		expect(runCalls).toHaveLength(1);
+		expect(both.isError).toBeFalsy();
+		expect(runCalls).toHaveLength(2);
+		expect(runCalls[1]).toMatchObject({ cwd: resolvePath(join(temporary, "elsewhere")) });
 		expect(db.select().from(teamWorkItems).all()).toHaveLength(0);
 
 		failRun = true;

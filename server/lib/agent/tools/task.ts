@@ -26,10 +26,48 @@ const TASK_DESCRIPTION =
 
 const ISOLATION_DESCRIPTION =
 	'Team coordinators only: "worktree" creates a team work item (its own branch from the team\'s base and its own worktree) and starts the agent there (default subagent_type "worker"). ' +
-	"When that run ends with no commit and no uncommitted change, the worktree is removed and the item cancelled; otherwise the item stays in progress. Not combinable with workdir.";
+	"When that run ends with no commit and no uncommitted change, the worktree is removed and the item cancelled; otherwise the item stays in progress. When workdir is also provided, workdir takes precedence and isolation is ignored.";
 
 const TITLE_DESCRIPTION =
 	'With isolation "worktree": the work item\'s title (also names its branch). Defaults to description.';
+
+const AGENT_PLACEHOLDER_VALUES = new Set([
+	"unused",
+	"unused-blocked",
+	"none",
+	"null",
+	"n/a",
+	"undefined",
+]);
+
+const AGENT_OPTIONAL_STRING_FIELDS = [
+	"archive",
+	"unarchive",
+	"alias",
+	"workdir",
+	"model",
+	"task",
+	"prompt",
+] as const;
+
+function isAgentPlaceholder(value: unknown): boolean {
+	return typeof value === "string" && AGENT_PLACEHOLDER_VALUES.has(value.trim().toLowerCase());
+}
+
+export function normalizeAgentInput(input: Record<string, unknown>): Record<string, unknown> {
+	const normalized = { ...input };
+	for (const field of AGENT_OPTIONAL_STRING_FIELDS) {
+		if (isAgentPlaceholder(normalized[field])) delete normalized[field];
+	}
+	if (
+		normalized.isolation === "worktree" &&
+		typeof normalized.workdir === "string" &&
+		normalized.workdir.trim() !== ""
+	) {
+		delete normalized.isolation;
+	}
+	return normalized;
+}
 
 // Use text import so the bundler inlines the file content at build time
 import baseDescription from "./task.txt" with { type: "text" };
@@ -301,8 +339,9 @@ export const agentTool: ToolDefinition = {
 	description: `${baseDescription}\nTo cancel a running background agent, use Stop({ type: "agent", id }). Agent only launches, archives, or unarchives agents; it does not accept stop. Consult the current model and tool-availability context for available models, search tools and runtime restrictions.`,
 	parameters: buildParameters(),
 	rawJsonSchema: buildRawJsonSchema(),
+	normalizeInput: normalizeAgentInput,
 	async execute(args, ctx): Promise<ToolResult> {
-		const raw = args as {
+		const raw = normalizeAgentInput(args) as {
 			prompt?: string;
 			description?: string;
 			subagent_type?: string;
@@ -336,6 +375,20 @@ export const agentTool: ToolDefinition = {
 				output:
 					"Agent tool error: archive and unarchive are mutually exclusive — provide only one.",
 				isError: true,
+			};
+		}
+
+		// Weak models fill every optional string parameter. Without a task there is nothing to
+		// launch, and an error here is retried unchanged; report a no-op with the next step instead.
+		const hasLaunchText =
+			(typeof raw.prompt === "string" && raw.prompt.trim() !== "") ||
+			(typeof raw.task === "string" && raw.task.trim() !== "");
+		if (!raw.archive && !raw.unarchive && !hasLaunchText) {
+			return {
+				output:
+					"No Agent action was taken: prompt and task are empty. " +
+					"Provide prompt to launch a new agent, or use Send({ id, message }) to message an existing subagent. " +
+					"To archive, pass an existing subagent id or alias. Do not retry this call unchanged.",
 			};
 		}
 

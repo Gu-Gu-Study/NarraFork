@@ -3,6 +3,7 @@ import { access, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq, inArray } from "drizzle-orm";
+import { z } from "zod/v4";
 import {
 	narratorBlacklistDirs,
 	narratorMessageRefs,
@@ -16,7 +17,12 @@ import { executeTool } from "../lib/agent/tool-executor";
 import { toolRegistry } from "../lib/agent/tool-registry";
 import { bashTool } from "../lib/agent/tools/bash";
 import { writeTool } from "../lib/agent/tools/write";
-import type { AgentConfig, AgentToolUse, ToolCallBinding } from "../lib/agent/types";
+import type {
+	AgentConfig,
+	AgentToolUse,
+	ToolCallBinding,
+	ToolDefinition,
+} from "../lib/agent/types";
 import { generateId } from "../lib/id";
 import { withRuntimePolicyTrait } from "../lib/runtime-policy-trait";
 import { executionPolicyEngine } from "./execution-policy/engine";
@@ -33,6 +39,17 @@ import { resetTraitLayerCaches } from "./trait-layer-service";
 const { db } = await import("../db");
 toolRegistry.register(writeTool);
 toolRegistry.register(bashTool);
+const NORMALIZE_TOOL_NAME = "__FinalGateNormalizeTest";
+toolRegistry.register({
+	name: NORMALIZE_TOOL_NAME,
+	description: "Normalization final-gate regression fixture",
+	parameters: z.object({ value: z.string(), filler: z.string().optional() }),
+	normalizeInput: (input) => {
+		const { filler: _filler, ...rest } = input;
+		return rest;
+	},
+	execute: async () => ({ output: "normalized" }),
+} satisfies ToolDefinition);
 let cwd: string, owner: string, parentId: string;
 let actorIds: string[] = [],
 	messageIds: string[] = [],
@@ -97,7 +114,7 @@ async function actor(kind: "primary" | "subagent") {
 }
 async function fixture(
 	kind: "primary" | "subagent",
-	toolName: "Write" | "Bash",
+	toolName: "Write" | "Bash" | typeof NORMALIZE_TOOL_NAME,
 	explicitGuard = true,
 ) {
 	const id = await actor(kind),
@@ -108,7 +125,9 @@ async function fixture(
 	const input: Record<string, unknown> =
 		toolName === "Write"
 			? { file_path: output, content: "changed" }
-			: { command: "printf spawned > effect.txt", timeout: 2000 };
+			: toolName === "Bash"
+				? { command: "printf spawned > effect.txt", timeout: 2000 }
+				: { value: "kept", filler: "unused" };
 	const tu: AgentToolUse = { name: toolName, toolUseId, input };
 	messageIds.push(messageId);
 	callIds.push(callId);
@@ -200,6 +219,13 @@ describe("real final-start policy after snapshot/slot waits", () => {
 		});
 		expect(unchanged?.inputChars).toBe(call?.inputChars);
 		expect(unchanged?.inputJson).toEqual(updatedInput);
+	});
+
+	test("normalizes the persisted approval before the final input binding", async () => {
+		const f = await fixture("primary", NORMALIZE_TOOL_NAME);
+		const result = await executeTool(f.tu, f.config, { toolCallBinding: f.binding });
+		expect(result.isError).toBeFalsy();
+		expect(result.output).toBe("normalized");
 	});
 
 	for (const kind of ["primary", "subagent"] as const)

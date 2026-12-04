@@ -424,6 +424,40 @@ describe("executeTool trusted runtime policy", () => {
 		expect(policy.capabilities.askUserQuestion).toBe("disabled");
 	});
 
+	test("normalizes input before permission and again after permission updates", async () => {
+		let permissionInput: Record<string, unknown> | undefined;
+		let executionInput: Record<string, unknown> | undefined;
+		toolRegistry.register({
+			name: TEST_TOOL_NAME,
+			description: "Input normalization test",
+			parameters: z.object({ keep: z.string(), drop: z.string().optional() }),
+			normalizeInput: (input) => {
+				const { drop: _drop, ...rest } = input;
+				return rest;
+			},
+			execute: async (input) => {
+				executionInput = input;
+				return { output: "normalized" };
+			},
+		});
+		const config = makeConfig(async (_toolName, input) => {
+			permissionInput = input;
+			return { behavior: "allow", updatedInput: { keep: "updated", drop: "filler" } };
+		});
+		const result = await executeTool(
+			{
+				toolUseId: "normalize-input",
+				name: TEST_TOOL_NAME,
+				input: { keep: "original", drop: "filler" },
+			},
+			config,
+		);
+		expect(result.isError).not.toBe(true);
+		expect(result.output).toBe("normalized");
+		expect(permissionInput).toEqual({ keep: "original" });
+		expect(executionInput).toEqual({ keep: "updated" });
+	});
+
 	test("a custom restriction survives real execution even when parent inference would allow async Ask", async () => {
 		const previous = toolRegistry.get("AskUserQuestion");
 		toolRegistry.register(askUserQuestionTool);

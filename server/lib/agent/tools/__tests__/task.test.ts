@@ -7,6 +7,7 @@ import type { ToolContext, ToolUpdateExecutionLease } from "../../types";
 const runCalls: Array<Record<string, unknown>> = [];
 let agentTool: typeof import("../task").agentTool;
 let buildSubagentModelContext: typeof import("../task").buildSubagentModelContext;
+let normalizeAgentInput: typeof import("../task").normalizeAgentInput;
 let realNarratorSubagent: typeof import("@server/services/narrator-subagent");
 
 beforeAll(async () => {
@@ -19,7 +20,7 @@ beforeAll(async () => {
 			return "<subagent_id>inspect-lease</subagent_id>\n\ndone";
 		}),
 	}));
-	({ agentTool, buildSubagentModelContext } = await import("../task"));
+	({ agentTool, buildSubagentModelContext, normalizeAgentInput } = await import("../task"));
 });
 
 afterAll(() => {
@@ -327,7 +328,7 @@ describe("Agent archive / unarchive commands", () => {
 		spyOn(traitLayers, "resolveNarratorRuntimePolicy").mockResolvedValue(
 			UNRESTRICTED_RUNTIME_POLICY,
 		);
-		({ agentTool, buildSubagentModelContext } = await import("../task"));
+		({ agentTool, buildSubagentModelContext, normalizeAgentInput } = await import("../task"));
 	});
 
 	afterAll(() => {
@@ -506,28 +507,51 @@ describe("Agent isolation worktree filler normalization", () => {
 		run_in_background: true,
 	};
 
-	test("non-coordinator session runs in the working directory with a note", async () => {
-		const result = await agentTool.execute({ ...filled, workdir: "/work" }, makeCtx());
-		expect(result.isError).toBeFalsy();
-		expect(result.output).toContain("not a team coordinator");
-		expect(runCalls.at(-1)).toMatchObject({ cwd: resolvePath("/work", "/work"), subagentType: "search" });
-		const elsewhere = await agentTool.execute({ ...filled, workdir: "/elsewhere" }, makeCtx());
-		expect(elsewhere.isError).toBeFalsy();
-		expect(runCalls.at(-1)).toMatchObject({ cwd: resolvePath("/work", "/elsewhere") });
+	test("a nonblank workdir wins over isolation without mutating the input", () => {
+		const input = { ...filled, workdir: "/elsewhere" };
+		const normalized = normalizeAgentInput(input);
+		expect(normalized).not.toHaveProperty("isolation");
+		expect(normalized.workdir).toBe("/elsewhere");
+		expect(input.isolation).toBe("worktree");
+		expect(normalizeAgentInput({ isolation: "worktree", workdir: " " })).toHaveProperty(
+			"isolation",
+			"worktree",
+		);
+		expect(normalizeAgentInput({ isolation: "worktree" })).toHaveProperty("isolation", "worktree");
 	});
 
-	test("coordinator treats a copied parent cwd as omitted but rejects a real conflict", async () => {
+	test("non-coordinator without workdir still ignores isolation with a note", async () => {
+		const result = await agentTool.execute({ ...filled, workdir: "" }, makeCtx());
+		expect(result.isError).toBeFalsy();
+		expect(result.output).toContain("not a team coordinator");
+		expect(runCalls.at(-1)).toMatchObject({ cwd: "/work", subagentType: "search" });
+	});
+
+	test("a nonblank workdir takes precedence over isolation", async () => {
+		const result = await agentTool.execute({ ...filled, workdir: "/elsewhere" }, makeCtx());
+		expect(result.isError).toBeFalsy();
+		expect(result.output).not.toContain("not a team coordinator");
+		expect(result.output).not.toContain("Team work item");
+		expect(runCalls.at(-1)).toMatchObject({
+			cwd: resolvePath("/work", "/elsewhere"),
+			subagentType: "search",
+		});
+	});
+
+	test("coordinator does not create a worktree when workdir is provided", async () => {
 		const realTeams = await import("@server/services/teams/team-membership");
 		const realItems = await import("@server/services/teams/work-items");
 		const realRuntime = await import("@server/services/narrator-worktree-runtime");
+		const createWorkItem = mock(async () => ({ id: "item-1", branchName: "item-1-branch" }));
 		mock.module("@server/services/teams/team-membership", () => ({
 			...realTeams,
 			coordinatedTeamId: () => "team-1",
 		}));
 		mock.module("@server/services/teams/work-items", () => ({
 			...realItems,
-			createWorkItem: async () => ({ id: "item-1", branchName: "item-1-branch" }),
+			createWorkItem,
 			worktreePathOf: () => "/worktrees/item-1",
+			workItemAtWorktree: () => null,
 			attachWorker: mock(() => {}),
 			settleFailedStart: async () => "kept",
 		}));
@@ -536,17 +560,70 @@ describe("Agent isolation worktree filler normalization", () => {
 			narratorWorktreePrincipalForTool: async () => ({ kind: "agent", id: "parent-narrator" }),
 		}));
 		try {
-			const result = await agentTool.execute({ ...filled, workdir: "/work" }, makeCtx());
+			const result = await agentTool.execute({ ...filled, workdir: "/elsewhere" }, makeCtx());
 			expect(result.isError).toBeFalsy();
-			expect(result.output).toContain("Team work item item-1");
-			expect(runCalls.at(-1)).toMatchObject({ cwd: "/worktrees/item-1" });
-			const conflict = await agentTool.execute({ ...filled, workdir: "/elsewhere" }, makeCtx());
-			expect(conflict.isError).toBe(true);
-			expect(conflict.output).toContain("omit workdir");
+			expect(result.output).not.toContain("Team work item");
+			expect(runCalls.at(-1)).toMatchObject({ cwd: resolvePath("/work", "/elsewhere") });
+			expect(createWorkItem).not.toHaveBeenCalled();
 		} finally {
 			mock.module("@server/services/teams/team-membership", () => realTeams);
 			mock.module("@server/services/teams/work-items", () => realItems);
 			mock.module("@server/services/narrator-worktree-runtime", () => realRuntime);
 		}
+	});
+
+	test("placeholder lifecycle fields and aliases are treated as omitted", () => {
+		const input = {
+			...filled,
+			archive: "unused",
+			unarchive: "none",
+			alias: "unused-blocked",
+			workdir: "n/a",
+			model: "null",
+			task: "undefined",
+			prompt: "unused",
+		};
+		const normalized = normalizeAgentInput(input);
+		for (const field of [
+			"archive",
+			"unarchive",
+			"alias",
+			"workdir",
+			"model",
+			"task",
+			"prompt",
+		])
+			expect(normalized).not.toHaveProperty(field);
+		expect(normalizeAgentInput(normalized)).toEqual(normalized);
+		expect(input.archive).toBe("unused");
+	});
+
+	test("real selectors and launch text are preserved", () => {
+		const input = { ...filled, archive: "child-1", alias: "child-1", workdir: "/elsewhere" };
+		const normalized = normalizeAgentInput(input);
+		expect(normalized.archive).toBe("child-1");
+		expect(normalized.alias).toBe("child-1");
+		expect(normalized.workdir).toBe("/elsewhere");
+		expect(normalized.prompt).toBe("research the plan");
+		expect(normalized).not.toHaveProperty("isolation");
+	});
+
+	test("an Agent call with only placeholders takes no action", async () => {
+		const before = runCalls.length;
+		const result = await agentTool.execute(
+			{
+				...filled,
+				prompt: "",
+				task: "",
+				archive: "unused",
+				unarchive: "",
+				alias: "unused",
+			},
+			makeCtx(),
+		);
+		expect(result.isError).toBeFalsy();
+		expect(result.output).toContain("No Agent action was taken");
+		expect(result.output).toContain("Send({ id, message })");
+		expect(runCalls).toHaveLength(before);
 	});
 });

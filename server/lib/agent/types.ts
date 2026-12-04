@@ -388,6 +388,10 @@ export interface ToolDefinition {
 	rawJsonSchema?: Record<string, unknown>;
 	/** Declarative execution routing; absent means the tool is not filesystem/device routed. */
 	executionRouting?: ToolExecutionRouting;
+	/** Normalize model filler before routing, permission, validation, and execution.
+	 *  Must be deterministic and idempotent: the final permission fence applies it to
+	 *  the persisted approval before comparing that approval with the execution input. */
+	normalizeInput?: (input: Record<string, unknown>) => Record<string, unknown>;
 	execute: (args: Record<string, unknown>, ctx: ToolContext) => Promise<ToolResult>;
 	/** If provided, tool is only included when this returns true */
 	isAvailable?: () => boolean;

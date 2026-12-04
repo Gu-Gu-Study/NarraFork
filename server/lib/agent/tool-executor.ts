@@ -1091,6 +1091,8 @@ async function executeToolUntraced(
 			}
 		}
 
+		let effectiveInput = tool.normalizeInput ? tool.normalizeInput(tu.input) : tu.input;
+
 		// Freeze the execution backend and path identity before permission handling. A
 		// live session persists this callback before it can display/await approval.
 		// When re-running a previously frozen call, seed the resolver with that identity so
@@ -1104,7 +1106,7 @@ async function executeToolUntraced(
 			const approvedTarget =
 				options.preFrozenTarget && isRoutedTool(tu) ? options.preFrozenTarget : undefined;
 			// Rehydration can resolve a remote backend too: reject all raw endpoints first.
-			if (approvedTarget) validatedExecutionRequests(tu, config, tu.input);
+			if (approvedTarget) validatedExecutionRequests(tu, config, effectiveInput);
 			const seedPrevious = approvedTarget ? rehydrateFrozenTarget(approvedTarget) : undefined;
 			// A pre-granted re-run carries an approval for one specific execution identity
 			// (a restored deferred tool whose permission was already granted, or a user
@@ -1114,7 +1116,7 @@ async function executeToolUntraced(
 			// first so a refusal leaves the audit columns untouched. Non-pre-granted re-runs go
 			// through permission handling again and may legitimately re-freeze the new identity.
 			if (approvedTarget && options.preGrantedPermission) {
-				const candidate = await resolveFrozenExecutionTarget(tu, config, tu.input, seedPrevious);
+				const candidate = await resolveFrozenExecutionTarget(tu, config, effectiveInput, seedPrevious);
 				const drift = candidate
 					? describeExecutionTargetDrift(approvedTarget, candidate.target)
 					: null;
@@ -1134,7 +1136,7 @@ async function executeToolUntraced(
 			frozenExecution = await resolveAndPersistFrozenExecutionTarget(
 				tu,
 				config,
-				tu.input,
+				effectiveInput,
 				seedPrevious,
 			);
 		} catch (err) {
@@ -1153,11 +1155,12 @@ async function executeToolUntraced(
 		// redirect) before deciding or displaying approval. Refine + persist that identity while
 		// the tool-call row is still initializing, never after approval has begun.
 		const permissionStartedAt = Date.now();
+		const permissionInput = effectiveInput;
 		let permission: Awaited<ReturnType<AgentConfig["permissionHandler"]>>;
 		try {
 			permission =
 				options.preGrantedPermission ??
-				(await config.permissionHandler(tu.name, tu.input, tu.toolUseId, {
+				(await config.permissionHandler(tu.name, permissionInput, tu.toolUseId, {
 					toolCallBinding,
 					suppressAttention: options.suppressAttention,
 					executionBackend: frozenExecution?.backend,
@@ -1169,6 +1172,9 @@ async function executeToolUntraced(
 					onAwaitingUserDecision: releaseAdmissionForUserDecisionWait(admissionState),
 					onInputResolved: frozenExecution
 						? async (resolvedInput) => {
+								const normalizedResolvedInput = tool.normalizeInput
+									? tool.normalizeInput(resolvedInput)
+									: resolvedInput;
 								if (config.requireToolCallBinding && toolCallBinding) {
 									const { persistPermissionResolvedInput } = await import(
 										"@server/services/tool-final-start-authorization"
@@ -1177,13 +1183,13 @@ async function executeToolUntraced(
 										config.narratorId,
 										tu.toolUseId,
 										toolCallBinding,
-										resolvedInput,
+										normalizedResolvedInput,
 									);
 								}
 								const refined = await resolveAndPersistFrozenExecutionTarget(
 									tu,
 									config,
-									resolvedInput,
+									normalizedResolvedInput,
 									frozenExecution,
 								);
 								if (!refined) {
@@ -1244,7 +1250,7 @@ async function executeToolUntraced(
 			try {
 				const hookResult = await config.hookHandler("PreToolUse", {
 					tool_name: tu.name,
-					tool_input: truncateToolInput(tu.input),
+					tool_input: truncateToolInput(effectiveInput),
 					tool_use_id: tu.toolUseId,
 				});
 				if (hookResult.outcome === "blocked") {
@@ -1268,7 +1274,8 @@ async function executeToolUntraced(
 		let start = Date.now();
 		let executionStartedAt: number | undefined;
 
-		const effectiveInput = permission.updatedInput ?? tu.input;
+		effectiveInput = permission.updatedInput ?? permissionInput;
+		effectiveInput = tool.normalizeInput ? tool.normalizeInput(effectiveInput) : effectiveInput;
 		const updatedSpecError = toolSpecPathError(tu.name, effectiveInput);
 		if (updatedSpecError) {
 			return { output: updatedSpecError, isError: true, durationMs: 0 };
@@ -1276,7 +1283,7 @@ async function executeToolUntraced(
 		const permissionNotice = permission.notice;
 		// Track whether the permission handler redirected the input (e.g. plan-mode file path)
 		const redirectedInput =
-			permission.updatedInput && permission.updatedInput !== tu.input
+			permission.updatedInput && permission.updatedInput !== permissionInput
 				? permission.updatedInput
 				: undefined;
 
@@ -1757,7 +1764,7 @@ async function executeToolUntraced(
 				config
 					.hookHandler("PostToolUse", {
 						tool_name: tu.name,
-						tool_input: truncateToolInput(tu.input),
+						tool_input: truncateToolInput(effectiveInput),
 						tool_use_id: tu.toolUseId,
 						tool_output: result.output.slice(0, 2000),
 						tool_is_error: result.isError ?? false,

@@ -5074,6 +5074,17 @@ export async function recheckFinalToolExecutionPermission(
 			const { __internalRead: _audit, ...executionInput } = persisted as Record<string, unknown>;
 			persisted = executionInput;
 		}
+		// The row stores what the model sent; execution uses the tool's deterministic
+		// normalization. Compare the approved input in that same normalized form.
+		const normalizeInput = toolRegistry.get(check.toolName)?.normalizeInput;
+		if (
+			normalizeInput &&
+			persisted !== null &&
+			typeof persisted === "object" &&
+			!Array.isArray(persisted)
+		) {
+			persisted = normalizeInput(persisted as Record<string, unknown>);
+		}
 		if (stableJson(persisted) !== stableJson(check.input))
 			finalPermissionDeny("approved input changed");
 	} else if (
