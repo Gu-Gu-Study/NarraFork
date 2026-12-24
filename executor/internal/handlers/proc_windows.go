@@ -24,8 +24,15 @@ func killProcessGroup(cmd *exec.Cmd) {
 		return
 	}
 	pid := cmd.Process.Pid
-	_ = exec.Command("taskkill", "/T", "/F", "/PID", itoa(pid)).Run()
+	_ = taskkillCommand(pid).Run()
 	_ = cmd.Process.Kill()
+}
+
+func taskkillCommand(pid int) *exec.Cmd {
+	cmd := exec.Command("taskkill", "/T", "/F", "/PID", itoa(pid))
+	// Cleanup helpers need the same no-console flags as the processes they stop.
+	configureProcAttr(cmd)
+	return cmd
 }
 
 func itoa(n int) string {
